@@ -847,6 +847,38 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         agents = ("Codex:", "Copilot CLI/app:", "Cloud agent:")
         self.assertEqual(expected, {(f.severity, f.path, f.message) for f in found if f.message.startswith(agents)})
 
+    def test_root_claude_md_and_nested_agents_md_names_nested_for_codex(self) -> None:
+        rows: list[tuple[dict[str, str], str, list[str]]] = [
+            (
+                {"CLAUDE.md": "# Rules\nUse tabs.\n", "api/AGENTS.md": "# API\nRun the api tests.\n"},
+                "INFO",
+                [],
+            ),
+            (
+                {
+                    "CLAUDE.md": "# Rules\nUse tabs.\n",
+                    "api/AGENTS.md": "# API\nRun the api tests.\n",
+                    ".codex/config.toml": 'model = "gpt-5"\n',
+                },
+                "WARNING",
+                ["codex"],
+            ),
+        ]
+        for files, expected_severity, runtimes in rows:
+            with self.subTest(files=files):
+                with tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, files)
+                    found = audit.check_instruction_layering(root, {"runtimes": runtimes, "surfaces": []}, scheme=False)
+                codex_findings = [f for f in found if f.message.startswith("Codex:")]
+                self.assertEqual(1, len(codex_findings))
+                self.assertEqual(expected_severity, codex_findings[0].severity)
+                self.assertIn("api/AGENTS.md", codex_findings[0].message)
+                self.assertIn(
+                    "only a session started in or below the folder of a nested file loads that file",
+                    codex_findings[0].message,
+                )
+
     # A repository whose files show Copilot CLI and hold no instruction source at the root.
     COPILOT_AGENT: ClassVar[dict[str, str | bytes]] = {
         ".github/agents/helper.md": "---\nname: helper\ndescription: Helps with the tests.\n---\n\nHelp.\n"
@@ -1001,8 +1033,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                     before = audit.check_instruction_layering(root, scope, scheme=False)
                     _write_fixture(root, {nested: AGENTS_TEXT})
                     after = audit.check_instruction_layering(root, scope, scheme=False)
-                    if name in ("GEMINI.md", ".github/copilot-instructions.md") and nested == "api/AGENTS.md":
-                        # Codex reads neither at the root, so the nested file is all it can load.
+                    if name in ("CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md") and nested == "api/AGENTS.md":
+                        # Codex reads none of these at the root, so the nested file is all it can load.
                         before = [f for f in before if not f.message.startswith("Codex")]
                         after = [f for f in after if not f.message.startswith("Codex")]
                     self.assertEqual(before, after)

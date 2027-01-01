@@ -3585,10 +3585,12 @@ def _codex_root_selection(
     that Codex should read CLAUDE.md."""
     if choice is None:
         if sources.claude_md:
+            nested = _codex_nested_clause(root, unread)
+            suffix = f"; {nested}" if nested else ""
             return _codex_layering_finding(
                 "WARNING",
                 f"Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK_SETTING}"
-                " — Codex loads CLAUDE.md only when a user's own configuration names it",
+                f" — Codex loads CLAUDE.md only when a user's own configuration names it{suffix}",
             )
         if nested := _codex_nested_clause(root, unread):
             return _codex_layering_finding(
@@ -4089,16 +4091,25 @@ def _code_review_lengths(root: Path, names: list[str], sources: InstructionSourc
     return findings
 
 
-def _claude_md_unread_by_codex() -> Finding:
+def _claude_md_unread_by_codex(root: Path, unread: list[Finding]) -> Finding:
     """Outside the generator scheme, a root CLAUDE.md where no file shows Codex: a fact about what Codex loads, which
     changes no result, by the maintainer's decision. Where a file shows Codex, its root selection reports the same."""
+    if nested := _codex_nested_clause(root, unread):
+        message = (
+            "Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
+            f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}; {nested}"
+        )
+    else:
+        message = (
+            "Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
+            f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the repository has"
+            " none of them"
+        )
     return Finding(
         severity="INFO",
         check="layering",
         path="CLAUDE.md",
-        message="Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
-        f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the repository has"
-        " none of them",
+        message=message,
     )
 
 
@@ -4113,7 +4124,9 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
         findings.extend(_layering_codex(root, sources, no_source, scheme=scheme))
         findings.extend(_nested_codex_instructions(root, sources))
     elif not scheme and sources.claude_md:
-        findings.append(_claude_md_unread_by_codex())
+        unread: list[Finding] = []
+        findings.append(_claude_md_unread_by_codex(root, unread))
+        findings.extend(unread)
     if {"copilot_cli", "copilot_app"} & surfaces:
         findings.extend(_layering_copilot_cli(root, sources, no_source))
     if "jetbrains" in surfaces:
